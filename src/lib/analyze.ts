@@ -3,7 +3,7 @@ import { cacheGet, cacheSet } from "./cache";
 import { compareIdentity, assessAuthenticity } from "./vision";
 import { detectSynthetic } from "./synthetic";
 import { fuseVerdict } from "./verdict";
-import { collectForensics } from "./forensics";
+import { collectForensics, computeEla, metadataRisk } from "./forensics";
 import { compareAudio } from "./audio";
 import { MODELS } from "./models";
 import type {
@@ -52,7 +52,7 @@ export async function analyzeMedia(
 
   let result: CoreResult;
   if (!process.env.GROQ_API_KEY) {
-    result = offlineResult(input, key);
+    result = await offlineResult(input, key);
   } else if (input.type === "audio") {
     result = await analyzeAudio(input);
   } else {
@@ -66,11 +66,13 @@ export async function analyzeMedia(
 async function analyzeImage(input: AnalyzeMediaInput): Promise<CoreResult> {
   const suspect = toDataUrl(input.buffer, input.file.type);
 
-  const [identityRes, detectionRes, forensicsRes] = await Promise.allSettled([
-    compareIdentity(suspect, input.referenceImages),
-    detectSynthetic(suspect),
-    collectForensics({ buffer: input.buffer, mime: input.file.type }),
-  ]);
+  const [identityRes, detectionRes, forensicsRes, elaRes] =
+    await Promise.allSettled([
+      compareIdentity(suspect, input.referenceImages),
+      detectSynthetic(suspect),
+      collectForensics({ buffer: input.buffer, mime: input.file.type }),
+      computeEla({ buffer: input.buffer, mime: input.file.type }),
+    ]);
 
   if (identityRes.status === "rejected") {
     throw identityRes.reason;
@@ -79,6 +81,7 @@ async function analyzeImage(input: AnalyzeMediaInput): Promise<CoreResult> {
   const identity = identityRes.value;
   const detection = detectionRes.status === "fulfilled" ? detectionRes.value : null;
   const forensics = forensicsRes.status === "fulfilled" ? forensicsRes.value : null;
+  const ela = elaRes.status === "fulfilled" ? elaRes.value : null;
 
   // Optional second Groq vision pass. Off by default to stay under the free-tier
   // output-tokens-per-minute limit — the HF detector is the real synthetic signal.
@@ -124,6 +127,9 @@ async function analyzeImage(input: AnalyzeMediaInput): Promise<CoreResult> {
       value: authenticity.confidence,
     });
   }
+  if (forensics) {
+    breakdown.push({ label: "Metadata risk", value: metadataRisk(forensics) });
+  }
   breakdown.push({ label: "Overall confidence", value: confidence });
 
   const reasoningParts: string[] = [];
@@ -156,7 +162,7 @@ async function analyzeImage(input: AnalyzeMediaInput): Promise<CoreResult> {
         }
       : null,
     reasoning: reasoningParts.filter(Boolean).join(" "),
-    ela: null,
+    ela,
     metadata: forensics,
     frames: null,
     breakdown,
@@ -205,12 +211,37 @@ async function analyzeAudio(input: AnalyzeMediaInput): Promise<CoreResult> {
   };
 }
 
-function offlineResult(input: AnalyzeMediaInput, seed: string): CoreResult {
+async function offlineResult(
+  input: AnalyzeMediaInput,
+  seed: string,
+): Promise<CoreResult> {
   const n = parseInt(seed.slice(0, 6), 16);
   const similarity = 35 + (n % 55);
   const confidence = 55 + (n % 35);
   const verdict: Verdict =
     similarity >= 70 ? "REAL" : similarity <= 50 ? "LIKELY_FAKE" : "UNCERTAIN";
+
+  let forensics: Awaited<ReturnType<typeof collectForensics>> = null;
+  let ela: Awaited<ReturnType<typeof computeEla>> = null;
+  if (input.type !== "audio") {
+    [forensics, ela] = await Promise.all([
+      collectForensics({
+        buffer: input.buffer,
+        mime: input.file.type,
+      }).catch(() => null),
+      computeEla({ buffer: input.buffer, mime: input.file.type }).catch(
+        () => null,
+      ),
+    ]);
+  }
+
+  const breakdown: BreakdownItem[] = [
+    { label: "Identity match", value: similarity },
+    { label: "Model confidence", value: confidence },
+  ];
+  if (forensics) {
+    breakdown.push({ label: "Metadata risk", value: metadataRisk(forensics) });
+  }
 
   const evidence: Evidence = {
     model: {
@@ -220,13 +251,10 @@ function offlineResult(input: AnalyzeMediaInput, seed: string): CoreResult {
     },
     reasoning:
       "DEMO MODE: GROQ_API_KEY is not configured, so this is a deterministic placeholder used to exercise the UI. Add your Groq key for real identity and deepfake analysis.",
-    ela: null,
-    metadata: null,
+    ela,
+    metadata: forensics,
     frames: null,
-    breakdown: [
-      { label: "Identity match", value: similarity },
-      { label: "Model confidence", value: confidence },
-    ],
+    breakdown,
     cues: null,
   };
 

@@ -1,4 +1,4 @@
-# Human or AI?
+# Shanakht
 
 Detect deepfakes and synthetic media with explainable evidence. The app combines
 **identity enrollment** (your trusted photos + voice) with a **detection engine**

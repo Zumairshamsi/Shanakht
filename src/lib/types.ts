@@ -53,6 +53,8 @@ export interface AnalyzeResponse {
   latencyMs: number;
 }
 
+export type CoreResult = Omit<AnalyzeResponse, "latencyMs">;
+
 export type AnalyzeErrorCode =
   | "RATE_LIMIT"
   | "TIMEOUT"

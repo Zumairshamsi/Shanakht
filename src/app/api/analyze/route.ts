@@ -1,8 +1,8 @@
 import { NextResponse } from "next/server";
-import { compareIdentity } from "@/lib/identity";
+import { analyzeMedia } from "@/lib/analyze";
 import { ModelError } from "@/lib/groq";
-import { loadStubReferences } from "@/lib/samples";
-import type { AnalyzeResponse, MediaType } from "@/lib/types";
+import { loadSampleVault } from "@/lib/samples";
+import type { MediaType } from "@/lib/types";
 
 export const maxDuration = 60;
 
@@ -10,6 +10,15 @@ const MAX_BYTES = 8 * 1024 * 1024;
 
 function fail(code: string, error: string, status: number) {
   return NextResponse.json({ error, code }, { status });
+}
+
+function resolveType(raw: unknown, file: File): MediaType | null {
+  const value = String(raw ?? "").toLowerCase();
+  if (value === "image" || value === "audio" || value === "video") return value;
+  if (file.type.startsWith("audio/")) return "audio";
+  if (file.type.startsWith("video/")) return "video";
+  if (file.type.startsWith("image/")) return "image";
+  return null;
 }
 
 export async function POST(req: Request) {
@@ -30,52 +39,46 @@ export async function POST(req: Request) {
     return fail("BAD_INPUT", "Uploaded file is empty.", 400);
   }
   if (file.size > MAX_BYTES) {
-    return fail("BAD_INPUT", "File exceeds 8MB limit.", 413);
+    return fail("BAD_INPUT", "File exceeds the 8MB limit.", 413);
   }
 
-  const type = (String(form.get("type") ?? "") ||
-    (file.type.startsWith("audio/")
-      ? "audio"
-      : file.type.startsWith("video/")
-        ? "video"
-        : "image")) as MediaType;
-
-  if (type !== "image") {
+  const type = resolveType(form.get("type"), file);
+  if (!type) {
+    return fail("BAD_INPUT", "Unsupported file type. Upload an image or audio file.", 400);
+  }
+  if (type === "video") {
     return fail(
       "BAD_INPUT",
-      `'${type}' analysis is a bonus and not enabled yet. Upload an image.`,
+      "Video analysis is a bonus feature and is not enabled in this build. Upload an image or audio file.",
       400,
     );
   }
 
-  const references = await loadStubReferences();
-  if (references.length === 0) {
+  const vault = await loadSampleVault(req);
+
+  if (type === "image" && vault.images.length === 0) {
     return fail(
       "NOT_ENROLLED",
-      "No enrolled reference samples found. Enroll your samples first.",
+      "No enrolled reference samples found. Enroll your face samples first.",
       400,
     );
   }
 
-  const suspect = `data:${file.type || "image/jpeg"};base64,${Buffer.from(
-    await file.arrayBuffer(),
-  ).toString("base64")}`;
+  const buffer = await file.arrayBuffer();
 
   try {
-    const result = await compareIdentity(
-      suspect,
-      references.map((r) => r.dataUrl),
-    );
-
-    const body: AnalyzeResponse = {
+    const result = await analyzeMedia({
       type,
-      verdict: result.verdict,
-      confidence: result.confidence,
-      identity: result.identity,
-      evidence: result.evidence,
+      file,
+      buffer,
+      referenceImages: vault.images,
+      referenceAudio: vault.audio,
+    });
+
+    return NextResponse.json({
+      ...result,
       latencyMs: Date.now() - started,
-    };
-    return NextResponse.json(body);
+    });
   } catch (err) {
     if (err instanceof ModelError) {
       const status =

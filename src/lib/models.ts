@@ -3,14 +3,14 @@ export const GROQ_BASE_URL =
 
 export const MODELS = {
   vision: {
-    primary: "meta-llama/llama-4-scout-17b-16e-instruct",
-    fallback: "meta-llama/llama-4-maverick-17b-128e-instruct",
+    primary: process.env.GROQ_VISION_MODEL ?? "qwen/qwen3.8-27b",
+    fallback: process.env.GROQ_VISION_FALLBACK ?? "qwen/qwen3.8-27b",
   },
   reasoner: {
-    primary: "llama-3.3-70b-versatile",
-    fallback: "openai/gpt-oss-120b",
+    primary: process.env.GROQ_REASONER_MODEL ?? "openai/gpt-oss-120b",
+    fallback: process.env.GROQ_REASONER_FALLBACK ?? "qwen/qwen3.8-27b",
   },
   audio: {
-    whisper: "whisper-large-v3-turbo",
+    whisper: process.env.GROQ_WHISPER_MODEL ?? "whisper-large-v3-turbo",
   },
-} as const;
+};

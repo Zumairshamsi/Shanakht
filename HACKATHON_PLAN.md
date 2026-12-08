@@ -11,7 +11,7 @@
 | Area | Decision |
 |---|---|
 | Core idea | **Enrolled identity baseline** — detect deepfakes by comparing against the user's own stored samples |
-| Model layer | **Groq free API** (open-source models: Llama vision + Whisper) |
+| Model layer | **Groq free API** (Qwen 3.8 vision + gpt-oss + Whisper) |
 | Orchestration | **OpenAI Agents SDK** (open-source SDK) running against Groq's OpenAI-compatible endpoint |
 | Accounts / DB / storage | Owned by **Person 2** — *not Person 1's task* |
 | UI/UX | Owned by **Zumair**, built **LAST** |
@@ -35,19 +35,22 @@
 |---|---|---|---|
 | Frontend | Next.js + Tailwind + shadcn/ui | Zumair | Fast, deployable |
 | Hosting | Vercel (free) | Person 1 | 1-click HTTPS deploy |
-| Models | **Groq API** (free tier) — Llama vision, Llama 3.3/4, Whisper | Person 1 | Fast open-source inference |
+| Models | **Groq API** (free tier) — `qwen/qwen3.8-27b` vision, `openai/gpt-oss-120b`, Whisper | Person 1 | Fast open-source inference |
 | Orchestration | **OpenAI Agents SDK** (`@openai/agents`) | Person 1 | Tools, agent loop, structured output |
 | Auth + DB + Storage | **Supabase** (free) — Auth + Postgres + Storage | **Person 2** | One free service for accounts + sample vault |
 | Explainability | Canvas API (ELA) + `exifr` | Person 3 | Client/server-side, free |
 | Charts | `recharts` | Zumair | Confidence visuals |
 | Audio | Web Audio API / `wavesurfer.js` | Person 3 | Spectrogram + waveform |
 
-### Groq model picks
+### Groq model picks (verified against our key)
 
-- **Vision (identity + manipulation):** `meta-llama/llama-4-scout-17b-16e-instruct` (multimodal). Fallback: any Groq vision model available in console.
-- **Reasoning / verdict:** `llama-3.3-70b-versatile` or `openai/gpt-oss-120b`.
+> Our free key exposes a restricted model set — **no Llama 4 vision and no `llama-3.3-70b`**. These are the verified working picks (both support tool-calling via the Agents SDK):
+
+- **Vision (identity + manipulation):** `qwen/qwen3.8-27b` — verified multimodal.
+- **Reasoning / verdict:** `openai/gpt-oss-120b` — verified tool-calling.
 - **Audio transcription:** `whisper-large-v3-turbo`.
 - **Agents SDK wiring:** point the Agents SDK's OpenAI-compatible client at `https://api.groq.com/openai/v1` with `GROQ_API_KEY`.
+- **Overridable:** `GROQ_VISION_MODEL`, `GROQ_REASONER_MODEL`, `GROQ_WHISPER_MODEL` env vars (see `.env.example`).
 
 > Pitch line: *"We don't just guess if media is fake — we check if it's really **you**, using your own enrolled samples as the ground truth."*
 

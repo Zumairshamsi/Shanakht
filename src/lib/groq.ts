@@ -35,6 +35,15 @@ function wrap(err: unknown): never {
   throw new ModelError(status, message);
 }
 
+/**
+ * Cap generated output so a single request stays under low-tier OT Per-Minute
+ * limits. Groq reserves `max_tokens` as the expected output size for the call.
+ */
+function maxOutputTokens(): number {
+  const n = Number(process.env.GROQ_MAX_OUTPUT_TOKENS);
+  return Number.isFinite(n) && n > 0 ? Math.floor(n) : 800;
+}
+
 export async function chatText(
   prompt: string,
   model: string = MODELS.reasoner.primary,
@@ -44,6 +53,7 @@ export async function chatText(
       model,
       messages: [{ role: "user", content: prompt }],
       temperature: 0.2,
+      max_tokens: maxOutputTokens(),
     });
     return res.choices[0]?.message?.content ?? "";
   } catch (err) {
@@ -61,6 +71,7 @@ export async function chatVision(
     const res = await groq().chat.completions.create({
       model,
       temperature: 0.2,
+      max_tokens: maxOutputTokens(),
       messages: [
         {
           role: "user",

@@ -1,10 +1,18 @@
 import { createHash } from "crypto";
 import { cacheGet, cacheSet } from "./cache";
-import { agentEnabled, runAnalysisAgent } from "./agent";
-import { compareIdentityDirect, type ComparisonResult } from "./vision";
+import { compareIdentity, assessAuthenticity } from "./vision";
+import { detectSynthetic } from "./synthetic";
+import { fuseVerdict } from "./verdict";
+import { collectForensics } from "./forensics";
 import { compareAudio } from "./audio";
 import { MODELS } from "./models";
-import type { CoreResult, Evidence, MediaType, Verdict } from "./types";
+import type {
+  BreakdownItem,
+  CoreResult,
+  Evidence,
+  MediaType,
+  Verdict,
+} from "./types";
 
 export interface AnalyzeMediaInput {
   type: MediaType;
@@ -25,6 +33,14 @@ function hashKey(input: AnalyzeMediaInput): string {
     `${input.type}:${input.referenceImages.length}:${input.referenceAudio.length}`,
   );
   return hash.digest("hex");
+}
+
+function pct(value: number): string {
+  return `${Math.round(value)}%`;
+}
+
+function authenticityReviewEnabled(): boolean {
+  return process.env.AUTHENTICITY_REVIEW === "on";
 }
 
 export async function analyzeMedia(
@@ -50,38 +66,108 @@ export async function analyzeMedia(
 async function analyzeImage(input: AnalyzeMediaInput): Promise<CoreResult> {
   const suspect = toDataUrl(input.buffer, input.file.type);
 
-  let comparison: ComparisonResult | null = null;
-  let agentReasoning: string | undefined;
+  const [identityRes, detectionRes, forensicsRes] = await Promise.allSettled([
+    compareIdentity(suspect, input.referenceImages),
+    detectSynthetic(suspect),
+    collectForensics({ buffer: input.buffer, mime: input.file.type }),
+  ]);
 
-  if (agentEnabled()) {
-    try {
-      const outcome = await runAnalysisAgent({
-        suspectDataUrl: suspect,
-        referenceDataUrls: input.referenceImages,
-        forensicsBuffer: input.buffer,
-        mime: input.file.type,
-      });
-      comparison = outcome.comparison;
-      agentReasoning = outcome.reasoning;
-    } catch {
-      comparison = null;
-    }
+  if (identityRes.status === "rejected") {
+    throw identityRes.reason;
   }
 
-  if (!comparison) {
-    comparison = await compareIdentityDirect(suspect, input.referenceImages);
+  const identity = identityRes.value;
+  const detection = detectionRes.status === "fulfilled" ? detectionRes.value : null;
+  const forensics = forensicsRes.status === "fulfilled" ? forensicsRes.value : null;
+
+  // Optional second Groq vision pass. Off by default to stay under the free-tier
+  // output-tokens-per-minute limit — the HF detector is the real synthetic signal.
+  const authenticity = authenticityReviewEnabled()
+    ? await assessAuthenticity(suspect).catch(() => null)
+    : null;
+
+  const fusion = fuseVerdict({
+    synthetic: detection?.synthetic ?? null,
+    identity: identity.identity.similarity,
+  });
+
+  let verdict = fusion.verdict;
+  let confidence = fusion.confidence;
+  let vetoReason: string | null = null;
+
+  if (
+    verdict === "REAL" &&
+    authenticity?.isSynthetic &&
+    authenticity.confidence >= 75
+  ) {
+    verdict = "UNCERTAIN";
+    confidence = Math.min(confidence, 55);
+    vetoReason =
+      "A visual forensic review flagged synthetic artifacts, so we withheld a confident authentic verdict.";
   }
+
+  const breakdown: BreakdownItem[] = [
+    { label: "Identity match", value: identity.identity.similarity },
+  ];
+  if (detection) {
+    breakdown.push({
+      label: "AI likelihood",
+      value: Math.round(detection.synthetic * 100),
+    });
+    breakdown.push({
+      label: "Detector confidence",
+      value: Math.round(detection.scores.reduce((m, s) => Math.max(m, s.score), 0) * 100),
+    });
+  } else if (authenticity) {
+    breakdown.push({
+      label: "Visual forensic confidence",
+      value: authenticity.confidence,
+    });
+  }
+  breakdown.push({ label: "Overall confidence", value: confidence });
+
+  const reasoningParts: string[] = [];
+  if (detection) {
+    reasoningParts.push(
+      `Independent AI-image detector (${detection.model}) rated the image ${pct(
+        detection.synthetic * 100,
+      )} AI-generated.`,
+    );
+  } else {
+    reasoningParts.push(
+      "The independent AI-image detector was unavailable, so the verdict relies on identity and visual forensics.",
+    );
+  }
+  reasoningParts.push(identity.reasoning);
+  if (authenticity) reasoningParts.push(authenticity.reasoning);
+  reasoningParts.push(...fusion.reasons);
+  if (vetoReason) reasoningParts.push(vetoReason);
+
+  const cues = Array.from(
+    new Set([...identity.cues, ...(authenticity?.cues ?? [])]),
+  ).slice(0, 8);
 
   const evidence: Evidence = {
-    ...comparison.evidence,
-    reasoning: agentReasoning ?? comparison.evidence.reasoning ?? null,
+    model: detection
+      ? {
+          name: detection.model,
+          label: detection.label,
+          score: Math.round(detection.synthetic * 100) / 100,
+        }
+      : null,
+    reasoning: reasoningParts.filter(Boolean).join(" "),
+    ela: null,
+    metadata: forensics,
+    frames: null,
+    breakdown,
+    cues,
   };
 
   return {
     type: "image",
-    verdict: comparison.verdict,
-    confidence: comparison.confidence,
-    identity: comparison.identity,
+    verdict,
+    confidence,
+    identity: identity.identity,
     evidence,
   };
 }
@@ -103,6 +189,7 @@ async function analyzeAudio(input: AnalyzeMediaInput): Promise<CoreResult> {
       { label: "Transcript similarity", value: audio.similarity },
       { label: "Model confidence", value: audio.confidence },
     ],
+    cues: null,
   };
 
   return {
@@ -140,6 +227,7 @@ function offlineResult(input: AnalyzeMediaInput, seed: string): CoreResult {
       { label: "Identity match", value: similarity },
       { label: "Model confidence", value: confidence },
     ],
+    cues: null,
   };
 
   return {

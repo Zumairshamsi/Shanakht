@@ -42,6 +42,7 @@ export interface Evidence {
   metadata?: MetadataEvidence | null;
   frames?: FrameScore[] | null;
   breakdown?: BreakdownItem[] | null;
+  cues?: string[] | null;
 }
 
 export interface AnalyzeResponse {

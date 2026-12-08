@@ -24,16 +24,16 @@ const VERDICTS: Record<Verdict, VerdictStyle> = {
     label: "Likely authentic",
     headline: "This looks authentic",
     summary:
-      "Identity and forensic signals are consistent with the enrolled references.",
+      "The AI-image detector and your identity match both point to a genuine photo.",
     accent: "#10b981",
     tint: "rgba(16, 185, 129, 0.12)",
     border: "rgba(16, 185, 129, 0.35)",
   },
   LIKELY_FAKE: {
     label: "Likely AI-generated",
-    headline: "This looks AI-generated",
+    headline: "This looks suspicious",
     summary:
-      "Identity and forensic signals diverge from the enrolled references.",
+      "Either synthetic artifacts were detected or the person does not match your enrolled references.",
     accent: "#f43f5e",
     tint: "rgba(244, 63, 94, 0.12)",
     border: "rgba(244, 63, 94, 0.35)",
@@ -318,6 +318,7 @@ export function ResultView({
   const identity = pct(result.identity.similarity);
   const evidence = result.evidence;
   const modelScore = fractionPct(evidence.model?.score);
+  const modelLabel = mediaKind === "audio" ? "Voice mismatch" : "AI likelihood";
   const breakdown = evidence.breakdown ?? [];
 
   return (
@@ -388,20 +389,30 @@ export function ResultView({
         </div>
 
         <div className="flex items-center gap-5 rounded-2xl border border-black/10 bg-white/70 p-5 backdrop-blur dark:border-white/10 dark:bg-white/[0.04]">
-          <ScoreRing
-            value={modelScore}
-            color={theme.accent}
-            label="Synthetic"
-            size={104}
-            stroke={9}
-          />
+          {evidence.model ? (
+            <ScoreRing
+              value={modelScore}
+              color={theme.accent}
+              label={modelLabel}
+              size={104}
+              stroke={9}
+            />
+          ) : (
+            <div className="flex h-[104px] w-[104px] shrink-0 flex-col items-center justify-center gap-1 rounded-full border-2 border-dashed border-neutral-300 text-center dark:border-white/20">
+              <span className="px-2 text-[10px] font-medium uppercase leading-tight tracking-[0.12em] text-neutral-500">
+                Detector
+                <br />
+                unavailable
+              </span>
+            </div>
+          )}
           <div className="min-w-0">
             <h3 className="text-sm font-semibold">Model evidence</h3>
             <p className="mt-1 text-sm text-neutral-600 dark:text-neutral-400">
-              {evidence.model?.label ?? "No model label"}
+              {evidence.model?.label ?? "No independent AI detector configured."}
             </p>
             <p className="mt-2 truncate font-mono text-[11px] text-neutral-500">
-              {evidence.model?.name ?? "model unavailable"}
+              {evidence.model?.name ?? "Set HUGGINGFACE_API_KEY to enable"}
             </p>
           </div>
         </div>
@@ -424,6 +435,22 @@ export function ResultView({
           <p className="mt-2 text-sm leading-relaxed text-neutral-600 dark:text-neutral-300">
             {evidence.reasoning}
           </p>
+        </div>
+      )}
+
+      {evidence.cues && evidence.cues.length > 0 && (
+        <div className="rounded-2xl border border-black/10 bg-white/70 p-5 backdrop-blur dark:border-white/10 dark:bg-white/[0.04]">
+          <h3 className="text-sm font-semibold">Signals observed</h3>
+          <div className="mt-3 flex flex-wrap gap-1.5">
+            {evidence.cues.map((cue) => (
+              <span
+                key={cue}
+                className="rounded-full border border-black/10 bg-black/[0.03] px-2.5 py-1 text-[11px] font-medium text-neutral-600 dark:border-white/15 dark:bg-white/5 dark:text-neutral-300"
+              >
+                {cue}
+              </span>
+            ))}
+          </div>
         </div>
       )}
 

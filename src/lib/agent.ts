@@ -10,12 +10,7 @@ import { z } from "zod";
 import { extractJson, ModelError } from "./groq";
 import { GROQ_BASE_URL, MODELS } from "./models";
 import { collectForensics } from "./forensics";
-import {
-  compareIdentityDirect,
-  normalizeVerdict,
-  type ComparisonResult,
-} from "./vision";
-import type { Verdict } from "./types";
+import { compareIdentity, type IdentityResult } from "./vision";
 
 process.env.OPENAI_AGENTS_DISABLE_TRACING ??= "1";
 setTracingDisabled(true);
@@ -48,16 +43,12 @@ export interface AgentAnalysisInput {
   mime?: string;
 }
 
-interface VerdictJson {
-  verdict?: string;
-  confidence?: number;
+interface ReasoningJson {
   reasoning?: string;
 }
 
 export interface AgentOutcome {
-  comparison: ComparisonResult | null;
-  verdict?: Verdict;
-  confidence?: number;
+  identity: IdentityResult | null;
   reasoning?: string;
 }
 
@@ -65,29 +56,33 @@ export function agentEnabled(): boolean {
   return process.env.AGENT_ORCHESTRATOR !== "off" && !!process.env.GROQ_API_KEY;
 }
 
+/**
+ * Optional reasoning agent. It gathers identity and forensic signals and writes
+ * an explanation, but it does NOT decide the verdict — deterministic fusion in
+ * `verdict.ts` owns that decision.
+ */
 export async function runAnalysisAgent(
   input: AgentAnalysisInput,
 ): Promise<AgentOutcome> {
-  const state: { comparison: ComparisonResult | null } = { comparison: null };
+  const state: { identity: IdentityResult | null } = { identity: null };
 
   const tools = [
     tool({
       name: "compare_identity",
       description:
-        "Compare the suspect media against the enrolled reference samples. Returns JSON with similarity, matched, verdict, confidence and reasoning.",
+        "Compare the suspect media against the enrolled reference samples. Returns JSON with similarity, matched, confidence and reasoning.",
       parameters: z.object({}),
       execute: async () => {
-        const comparison = await compareIdentityDirect(
+        const identity = await compareIdentity(
           input.suspectDataUrl,
           input.referenceDataUrls,
         );
-        state.comparison = comparison;
+        state.identity = identity;
         return JSON.stringify({
-          similarity: comparison.identity.similarity,
-          matched: comparison.identity.matched,
-          verdict: comparison.verdict,
-          confidence: comparison.confidence,
-          reasoning: comparison.evidence.reasoning ?? "",
+          similarity: identity.identity.similarity,
+          matched: identity.identity.matched,
+          confidence: identity.confidence,
+          reasoning: identity.reasoning,
         });
       },
     }),
@@ -110,10 +105,11 @@ export async function runAnalysisAgent(
     const agent = new Agent({
       name: "Authenticity Analyst",
       instructions: [
-        "You are a forensic authenticity analyst for a deepfake detection platform.",
-        "You MUST call the compare_identity tool before concluding, and may also call analyze_forensics.",
-        "Base your conclusion only on the tool outputs; never invent evidence.",
-        'Then reply with ONLY a JSON object of the form {"verdict":"REAL"|"LIKELY_FAKE"|"UNCERTAIN","confidence":<0-100>,"reasoning":"<2-3 sentences citing the evidence>"}.',
+        "You are a forensic analyst for a deepfake detection platform.",
+        "You MUST call the compare_identity tool, and may also call analyze_forensics.",
+        "Base your explanation only on the tool outputs; never invent evidence.",
+        "Do NOT invent a verdict — a separate deterministic system decides it.",
+        'Reply with ONLY a JSON object of the form {"reasoning":"<2-3 sentences citing the evidence>"}.',
       ].join(" "),
       model: chatModel(MODELS.reasoner.primary),
       tools,
@@ -121,25 +117,20 @@ export async function runAnalysisAgent(
 
     const result = await run(
       agent,
-      "Analyze the uploaded media and return your authenticity verdict.",
+      "Summarize the identity and forensic evidence for the uploaded media.",
       { maxTurns: 6 },
     );
     const text = typeof result.finalOutput === "string" ? result.finalOutput : "";
-    const parsed = extractJson<VerdictJson>(text);
+    const parsed = extractJson<ReasoningJson>(text);
 
     return {
-      comparison: state.comparison,
-      verdict: parsed?.verdict ? normalizeVerdict(parsed.verdict) : undefined,
-      confidence:
-        typeof parsed?.confidence === "number"
-          ? Math.max(0, Math.min(100, Math.round(parsed.confidence)))
-          : undefined,
+      identity: state.identity,
       reasoning:
         typeof parsed?.reasoning === "string" && parsed.reasoning.trim()
           ? parsed.reasoning.trim()
           : undefined,
     };
   } catch {
-    return { comparison: state.comparison };
+    return { identity: state.identity };
   }
 }

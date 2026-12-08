@@ -1,5 +1,6 @@
 import { promises as fs } from "fs";
 import path from "path";
+import { isSupabaseConfigured } from "./supabase/config";
 import type { SampleVault } from "./types";
 
 const IMAGE_MIME: Record<string, string> = {
@@ -64,13 +65,14 @@ async function loadFromApi(req: Request): Promise<LoadedVault | null> {
       await Promise.all(data.images.slice(0, 4).map((i) => urlToDataUrl(i.url)))
     ).filter((u): u is string => Boolean(u));
 
-    if (images.length === 0) return null;
-
     const audio = (
       await Promise.all(
         (data.audio ?? []).slice(0, 2).map((a) => urlToFile(a.url, `${a.id}.audio`)),
       )
     ).filter((f): f is File => Boolean(f));
+
+    // Voice-only enrollments are valid, so accept a vault with either media type.
+    if (images.length === 0 && audio.length === 0) return null;
 
     return { images, audio, source: "api" };
   } catch {
@@ -111,6 +113,14 @@ async function loadFromStub(): Promise<LoadedVault> {
 }
 
 export async function loadSampleVault(req: Request): Promise<LoadedVault> {
+  // When Supabase is configured, the authenticated vault is the source of truth.
+  // Never fall back to the local stub in that case — an unauthenticated request
+  // must be treated as "not enrolled", not as the demo user.
+  if (isSupabaseConfigured()) {
+    const fromApi = await loadFromApi(req);
+    return fromApi ?? { images: [], audio: [], source: "api" };
+  }
+
   const fromApi = await loadFromApi(req);
   if (fromApi) return fromApi;
   return loadFromStub();

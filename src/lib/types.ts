@@ -73,3 +73,34 @@ export interface SampleVault {
   images: { id: string; url: string; angle?: string }[];
   audio: { id: string; url: string; durationSec?: number }[];
 }
+
+export type SampleType = "image" | "audio";
+
+/** Row shape of the `public.samples` table. */
+export interface SampleRow {
+  id: string;
+  user_id: string;
+  type: SampleType;
+  storage_path: string;
+  file_name: string | null;
+  mime_type: string | null;
+  size_bytes: number | null;
+  angle: string | null;
+  duration_sec: number | null;
+  created_at: string;
+}
+
+/** Sample row plus a short-lived signed URL for display. */
+export interface SignedSample extends SampleRow {
+  url: string | null;
+}
+
+export type SamplesErrorCode =
+  | "UNAUTHORIZED"
+  | "NOT_CONFIGURED"
+  | "BAD_INPUT"
+  | "FILE_TOO_LARGE"
+  | "UNSUPPORTED_FILE"
+  | "STORAGE_ERROR"
+  | "DB_ERROR"
+  | "NOT_FOUND";

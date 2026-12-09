@@ -7,7 +7,7 @@ interface DropzoneProps {
   disabled?: boolean;
 }
 
-const MAX_FILE_SIZE_BYTES = 250 * 1024 * 1024;
+const MAX_FILE_SIZE_BYTES = 8 * 1024 * 1024;
 
 export function Dropzone({ onFileSelected, disabled = false }: DropzoneProps) {
   const inputRef = useRef<HTMLInputElement>(null);
@@ -18,11 +18,12 @@ export function Dropzone({ onFileSelected, disabled = false }: DropzoneProps) {
     if (!file) return;
     setError(null);
     if (file.size > MAX_FILE_SIZE_BYTES) {
-      setError('This file is larger than 250 MB');
+      setError('This file is larger than 8 MB');
       return;
     }
-    if (!detectModality(file)) {
-      setError('Use an image, video or audio file');
+    const modality = detectModality(file);
+    if (modality !== 'image' && modality !== 'audio') {
+      setError('Use an image or audio file');
       return;
     }
     onFileSelected(file);
@@ -60,7 +61,7 @@ export function Dropzone({ onFileSelected, disabled = false }: DropzoneProps) {
         <input
           ref={inputRef}
           type="file"
-          accept="image/*,video/*,audio/*"
+          accept="image/*,audio/*"
           className="hidden"
           onChange={(e) => {
             handleFile(e.target.files?.[0]);
@@ -71,12 +72,12 @@ export function Dropzone({ onFileSelected, disabled = false }: DropzoneProps) {
           <Upload size={18} strokeWidth={1.5} />
         </span>
         <div className="flex flex-col gap-1">
-          <p className="text-[15px] font-medium text-fg">Drop an image, video or audio file</p>
+          <p className="text-[15px] font-medium text-fg">Drop an image or audio file</p>
           <p className="text-[14px] text-fg-2">
             or <span className="text-fg underline underline-offset-4 decoration-line-strong">browse files</span>
           </p>
         </div>
-        <p className="font-mono text-[12px] text-fg-3">PNG JPG WEBP · MP4 WEBM MOV · WAV MP3 M4A · up to 250 MB</p>
+        <p className="font-mono text-[12px] text-fg-3">PNG JPG WEBP · WAV MP3 M4A · up to 8 MB</p>
       </div>
 
       {error && (

@@ -9,7 +9,8 @@ export interface EvidenceSignal {
   category: string;
   title: string;
   status: SignalStatus;
-  score: number; // 0-100 synthetic likelihood for this signal
+  /** Displayed metric for this signal, 0-100 (status carries the direction). */
+  score: number;
   metricLabel: string;
   technicalDetail: string;
   plainExplanation: string;

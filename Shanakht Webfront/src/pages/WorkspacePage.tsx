@@ -22,7 +22,12 @@ function scoreDot(score: number) {
 export function WorkspacePage() {
   const { caseId } = useParams<{ caseId?: string }>();
   const navigate = useNavigate();
-  const { referenceImages, addReferenceImages, loadSampleReferences, removeReferenceImage } = useAuth();
+  const {
+    referenceImages,
+    addReferenceImages,
+    removeReferenceImage,
+    isConfigured,
+  } = useAuth();
 
   const refInputRef = useRef<HTMLInputElement>(null);
   const activeObjectUrlRef = useRef<string | null>(null);
@@ -32,6 +37,7 @@ export function WorkspacePage() {
   const [progress, setProgress] = useState<ScanProgressUpdate>({ stepIndex: 0, percent: 0, label: '', logLine: '' });
   const [logs, setLogs] = useState<string[]>([]);
   const [error, setError] = useState<string | null>(null);
+  const [refError, setRefError] = useState<string | null>(null);
   const [addingRefs, setAddingRefs] = useState(false);
 
   const cleanupObjectUrl = () => {
@@ -53,7 +59,7 @@ export function WorkspacePage() {
         `Queued ${file.name}`,
         referenceImages.length > 0
           ? `Comparing with ${referenceImages.length} reference image${referenceImages.length > 1 ? 's' : ''}`
-          : 'No references loaded, running a standalone check',
+          : 'No reference images enrolled',
       ]);
       setProgress({ stepIndex: 0, percent: 8, label: '', logLine: '' });
 
@@ -76,6 +82,25 @@ export function WorkspacePage() {
       }
     },
     [referenceImages.length]
+  );
+
+  const handleSuspectSelected = useCallback(
+    (file: File) => {
+      if (file.type.startsWith('image/')) {
+        if (!isConfigured) {
+          setError(
+            'This demo build keeps references in your browser, so live image identity checks need Supabase. Configure VITE_SUPABASE_URL and VITE_SUPABASE_ANON_KEY, analyze audio, or open a sample case below.'
+          );
+          return;
+        }
+        if (referenceImages.length === 0) {
+          setError('Add at least one reference photo before checking an image.');
+          return;
+        }
+      }
+      void runSuspectAnalysis(file);
+    },
+    [isConfigured, referenceImages.length, runSuspectAnalysis]
   );
 
   useEffect(() => {
@@ -102,8 +127,11 @@ export function WorkspacePage() {
     const files = e.target.files;
     if (!files || files.length === 0) return;
     setAddingRefs(true);
+    setRefError(null);
     try {
       await addReferenceImages(files);
+    } catch (err) {
+      setRefError(err instanceof Error ? err.message : 'Could not upload the reference images.');
     } finally {
       setAddingRefs(false);
       e.target.value = '';
@@ -144,10 +172,27 @@ export function WorkspacePage() {
 
             <div className="p-5 flex flex-col gap-5">
               <p className="text-[14px] leading-[1.5] text-fg-2">
-                Authentic photos of the person you want to verify. They are kept apart from suspect files and used as the identity baseline.
+                Authentic photos of the person you want to verify.{' '}
+                {isConfigured
+                  ? 'They are enrolled in your private account and used as the identity baseline.'
+                  : 'Demo mode stores them in this browser only; live image checks need Supabase.'}
               </p>
 
-              <input ref={refInputRef} type="file" accept="image/*" multiple className="hidden" onChange={(e) => void handleReferenceUpload(e)} />
+              <input
+                ref={refInputRef}
+                type="file"
+                accept="image/jpeg,image/png,image/webp"
+                multiple
+                className="hidden"
+                onChange={(e) => void handleReferenceUpload(e)}
+              />
+
+              {refError && (
+                <p role="alert" className="flex items-center gap-2 text-[13px] text-bad">
+                  <AlertCircle size={16} strokeWidth={1.5} className="shrink-0" />
+                  {refError}
+                </p>
+              )}
 
               {refCount === 0 ? (
                 <div className="rounded-xl border border-dashed border-line-strong px-6 py-10 flex flex-col items-center text-center gap-4">
@@ -157,16 +202,15 @@ export function WorkspacePage() {
                   <div className="flex flex-col gap-1">
                     <p className="text-[15px] font-medium">No references yet</p>
                     <p className="text-[13px] text-fg-2 max-w-[280px]">
-                      Optional. Clear, recent, front-facing photos give the best identity comparison
+                      {isConfigured
+                        ? 'Required for image checks. Add clear, recent, front-facing photos (JPEG, PNG or WebP, up to 8 MB each).'
+                        : 'Add photos to preview the flow. Live image identity checks need Supabase; audio checks and sample cases work now.'}
                     </p>
                   </div>
                   <div className="flex flex-wrap justify-center gap-2">
                     <button type="button" onClick={() => refInputRef.current?.click()} className="btn btn-sm btn-secondary" disabled={addingRefs}>
                       <Plus size={16} strokeWidth={1.5} />
                       Add images
-                    </button>
-                    <button type="button" onClick={loadSampleReferences} className="btn btn-sm btn-ghost">
-                      Use sample references
                     </button>
                   </div>
                 </div>
@@ -179,7 +223,7 @@ export function WorkspacePage() {
                           <img src={ref.dataUrl} alt={ref.name} className="w-full h-full object-cover" />
                           <button
                             type="button"
-                            onClick={() => removeReferenceImage(ref.id)}
+                            onClick={() => void removeReferenceImage(ref.id)}
                             aria-label={`Remove ${ref.name}`}
                             className="absolute top-1.5 right-1.5 w-6 h-6 rounded-md bg-canvas/85 text-fg-2 hover:text-fg flex items-center justify-center opacity-100 md:opacity-0 md:group-hover:opacity-100 focus-visible:opacity-100 transition-opacity"
                           >
@@ -190,7 +234,7 @@ export function WorkspacePage() {
                       <div className="min-w-0">
                         <p className="text-[12px] text-fg truncate">{ref.name}</p>
                         <p className="font-mono text-[11px] text-fg-3 tabular-nums">
-                          {ref.width && ref.height ? `${ref.width} × ${ref.height}` : ref.sha256.slice(0, 8)}
+                          {ref.width && ref.height ? `${ref.width} × ${ref.height}` : 'Stored in vault'}
                         </p>
                       </div>
                     </li>
@@ -221,12 +265,16 @@ export function WorkspacePage() {
                 Suspect content
               </h2>
               <span className="text-[13px] text-fg-3">
-                {refCount > 0 ? `Compared with ${refCount} reference${refCount > 1 ? 's' : ''}` : 'Standalone check'}
+                {refCount > 0
+                  ? `Compared with ${refCount} reference${refCount > 1 ? 's' : ''}`
+                  : isConfigured
+                    ? 'Add references for image checks'
+                    : 'Audio checks and sample cases'}
               </span>
             </div>
 
             <div className="p-5 flex flex-col gap-6">
-              <Dropzone onFileSelected={(file) => void runSuspectAnalysis(file)} />
+              <Dropzone onFileSelected={handleSuspectSelected} />
 
               {error && (
                 <p role="alert" className="flex items-center gap-2 text-[13px] text-bad">

@@ -11,6 +11,13 @@ import siteConfiguration from './.figma/make/site.json'
 export default defineConfig(({ mode }) => {
   // .figma/make/deploy-preview passes `--mode development` for cached-preview builds.
   const emitSourcemaps = mode === 'development'
+  // In production Vercel rewrites `/api` and `/auth` to the Next.js service.
+  // Locally those routes live on the Next dev server (default :3000).
+  const apiTarget = process.env.VITE_DEV_API_TARGET || 'http://localhost:3000'
+  const apiProxy = {
+    '/api': { target: apiTarget, changeOrigin: false },
+    '/auth': { target: apiTarget, changeOrigin: false },
+  }
 
   return {
     base: process.env.FIGMA_PUBLIC_URL ? `${process.env.FIGMA_PUBLIC_URL}/` : '/',
@@ -44,10 +51,12 @@ react(),
       watch: {
         ignored: ['**/.figma/**'],
       },
+      proxy: apiProxy,
     },
     preview: {
       host: process.env.FIGMA_DEV_SERVER_HOST || '0.0.0.0',
       port: parseInt(process.env.PORT || '8443'),
+      proxy: apiProxy,
     },
   }
 })

@@ -29,12 +29,16 @@ ID/secret. Then add these redirect URLs under *Authentication → URL Configurat
 
 ```
 http://localhost:3000/auth/callback
-<your-production-domain>/auth/callback
+http://localhost:3000/auth/confirm
+http://localhost:8443/auth/callback
+http://localhost:8443/auth/confirm
+https://<your-production-domain>/auth/callback
+https://<your-production-domain>/auth/confirm
 ```
 
 Email magic links work without any provider setup; Supabase emails a link that
-lands on `/auth/confirm`. For local testing add `http://localhost:3000/**` to the
-redirect allow-list.
+lands on `/auth/confirm`. For local testing you can also add
+`http://localhost:3000/**` and `http://localhost:8443/**` to the allow-list.
 
 ### 3. Environment
 
@@ -72,13 +76,57 @@ npm run build   # production build
 npm run lint    # eslint
 ```
 
+## Deploy on Vercel (one project, two services)
+
+[`vercel.json`](vercel.json) deploys both apps from this repository as services in
+a single Vercel project:
+
+| Service | Root | Public paths |
+| --- | --- | --- |
+| `app` | `.` | `/api/*`, `/auth/*` |
+| `shanakhtwebfront` | `Shanakht Webfront` | `/` and all client-side routes |
+
+The Vite service is the public website. It calls the Next.js API and auth routes
+on the same origin, so the Supabase session cookies are shared. No service
+bindings are needed because there are no server-to-server calls.
+
+Service-specific env vars (set them on the Vercel project, where every service
+can read them):
+
+| Variable | Used by |
+| --- | --- |
+| `NEXT_PUBLIC_SUPABASE_URL` | Next.js |
+| `NEXT_PUBLIC_SUPABASE_ANON_KEY` | Next.js |
+| `SUPABASE_SERVICE_ROLE_KEY` | Next.js (seed script only) |
+| `GROQ_API_KEY` | Next.js (optional; offline demo fallback) |
+| `VITE_SUPABASE_URL` | Vite build |
+| `VITE_SUPABASE_ANON_KEY` | Vite build |
+| `VITE_DEMO_EMAIL`, `VITE_DEMO_PASSWORD` | Vite (optional demo button) |
+
+The Vite build only exposes `VITE_`-prefixed variables, so provide the Supabase
+credentials under both names. Google OAuth must allow-list
+`https://<your-domain>/auth/callback` and `https://<your-domain>/auth/confirm`.
+
+For local development, run both services:
+
+```bash
+npm run dev                       # Next.js API/auth on :3000
+cd "Shanakht Webfront"
+npx pnpm@10 install
+npx pnpm@10 dev --port 8443       # Vite site; proxies /api and /auth to :3000
+```
+
+Set `VITE_DEV_API_TARGET` if the Next.js server is not on
+`http://localhost:3000`. See [`Shanakht Webfront/.env.example`](Shanakht%20Webfront/.env.example).
+
 ## How it works
 
-1. **Sign up / in** (`/login`) with Google OAuth or an email magic link.
-2. **Enroll** (`/vault`): upload photos (JPEG/PNG/WebP ≤ 8 MB) and voice clips
-   (MP3/WAV/M4A/AAC/OGG/WebM ≤ 12 MB). Files are stored privately under
-   `{user_id}/{image|audio}/{uuid}.{ext}`; the UI reads them via short-lived signed URLs.
-3. **Analyze** (`/test` or `POST /api/analyze`): media is checked against the
+1. **Sign up / in** (`/login`) with Google OAuth, email/password, or the demo account.
+2. **Enroll** in the workspace (`/app`): upload photos (JPEG/PNG/WebP ≤ 8 MB)
+   and voice clips (MP3/WAV/M4A/AAC/OGG/WebM ≤ 12 MB). Files are stored privately
+   under `{user_id}/{image|audio}/{uuid}.{ext}`; the UI reads them via short-lived
+   signed URLs.
+3. **Analyze** (`/app` or `POST /api/analyze`): media is checked against the
    signed-in user's references plus model/forensic evidence.
 
 ### API
@@ -113,13 +161,15 @@ src/
     api/analyze/        Person 1 detection endpoint
     api/samples/        Person 2 vault endpoints (list / upload / delete)
     auth/callback|confirm  OAuth + email magic-link handlers
-    login/  vault/  test/  page.tsx
+    [[...slug]]/        embedded SPA shell (used when deploying only the Next app)
+  shanakht/             copy of the SPA used by the embedded shell
   components/           header, auth form, vault manager, setup notices
   lib/
     supabase/           config, server/browser/admin clients, samples, media, auth
     samples.ts          loads the vault for the detector (API or local demo stub)
     analyze.ts agent.ts groq.ts vision.ts audio.ts ...  Person 1 engine
-  proxy.ts              Next.js 16 middleware: refreshes session + guards /vault
 supabase/schema.sql      Database + RLS + storage setup
 scripts/seed-demo.mjs    Demo user + sample seeding
+Shanakht Webfront/       Public Vite app (real Supabase auth + API client)
+vercel.json              Two-service Vercel deployment (Next API/auth + Vite site)
 ```

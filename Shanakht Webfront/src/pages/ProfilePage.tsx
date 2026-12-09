@@ -34,7 +34,7 @@ function Field({ id, label, children }: { id: string; label: string; children: R
 }
 
 export function ProfilePage() {
-  const { user, referenceImages, updateProfile, logout } = useAuth();
+  const { user, referenceImages, updateProfile, logout, isConfigured } = useAuth();
   const navigate = useNavigate();
 
   const [form, setForm] = useState({
@@ -47,6 +47,7 @@ export function ProfilePage() {
     emailAlerts: true,
   });
   const [saved, setSaved] = useState(false);
+  const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
     if (!user) return;
@@ -65,19 +66,23 @@ export function ProfilePage() {
 
   const set = <K extends keyof typeof form>(key: K, value: (typeof form)[K]) => setForm((f) => ({ ...f, [key]: value }));
 
-  const handleSave = (e: React.FormEvent) => {
+  const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
-    updateProfile({
-      fullName: form.fullName.trim() || user.fullName,
-      email: form.email.trim() || user.email,
-      role: form.role.trim(),
-      organization: form.organization.trim(),
-      bio: form.bio.trim(),
-      strictThreshold: form.strictThreshold,
-      emailAlerts: form.emailAlerts,
-    });
-    setSaved(true);
-    setTimeout(() => setSaved(false), 1800);
+    setError(null);
+    try {
+      await updateProfile({
+        fullName: form.fullName.trim() || user.fullName,
+        role: form.role.trim(),
+        organization: form.organization.trim(),
+        bio: form.bio.trim(),
+        strictThreshold: form.strictThreshold,
+        emailAlerts: form.emailAlerts,
+      });
+      setSaved(true);
+      setTimeout(() => setSaved(false), 1800);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Could not save your profile.');
+    }
   };
 
   const memberSince = new Intl.DateTimeFormat(undefined, { month: 'long', year: 'numeric' }).format(new Date(user.createdAt));
@@ -92,7 +97,7 @@ export function ProfilePage() {
         <button
           type="button"
           onClick={() => {
-            logout();
+            void logout();
             navigate('/login');
           }}
           className="btn btn-sm btn-ghost"
@@ -109,7 +114,16 @@ export function ProfilePage() {
               <input id="p-name" className="input" value={form.fullName} onChange={(e) => set('fullName', e.target.value)} autoComplete="name" />
             </Field>
             <Field id="p-email" label="Email">
-              <input id="p-email" type="email" className="input" value={form.email} onChange={(e) => set('email', e.target.value)} autoComplete="email" />
+              <input
+                id="p-email"
+                type="email"
+                className="input disabled:opacity-60"
+                value={form.email}
+                onChange={(e) => set('email', e.target.value)}
+                autoComplete="email"
+                disabled={isConfigured}
+                title={isConfigured ? 'Your sign-in provider manages this address.' : undefined}
+              />
             </Field>
             <Field id="p-role" label="Role">
               <input id="p-role" className="input" value={form.role} onChange={(e) => set('role', e.target.value)} />
@@ -149,6 +163,11 @@ export function ProfilePage() {
         </section>
 
         <div className="flex items-center justify-end gap-3">
+          {error && (
+            <span role="alert" className="text-[13px] text-bad mr-auto">
+              {error}
+            </span>
+          )}
           {saved && (
             <span className="flex items-center gap-2 text-[13px] text-fg-2" role="status">
               <Check size={16} strokeWidth={1.5} />

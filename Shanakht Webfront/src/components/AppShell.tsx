@@ -104,7 +104,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
               <button
                 type="button"
                 onClick={() => {
-                  logout();
+                  void logout();
                   navigate('/login');
                 }}
                 className="btn btn-ghost btn-icon"

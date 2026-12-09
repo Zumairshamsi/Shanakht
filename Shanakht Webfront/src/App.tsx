@@ -12,8 +12,15 @@ import { ProfilePage } from './pages/ProfilePage';
 
 /** The workspace is only reachable after signing in; visitors are sent to login and returned afterwards */
 function RequireAuth({ children }: { children: React.ReactNode }) {
-  const { isAuthenticated } = useAuth();
+  const { isAuthenticated, authReady } = useAuth();
   const location = useLocation();
+  if (!authReady) {
+    return (
+      <div className="min-h-[60svh] flex items-center justify-center text-[14px] text-fg-3">
+        Restoring your session…
+      </div>
+    );
+  }
   if (!isAuthenticated) return <Navigate to="/login" replace state={{ from: location.pathname }} />;
   return <>{children}</>;
 }

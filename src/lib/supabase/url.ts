@@ -3,7 +3,7 @@ import type { NextRequest } from "next/server";
 /** Prevent open redirects: only allow same-origin absolute paths. */
 export function safeNextPath(
   value: string | null | undefined,
-  fallback = "/vault",
+  fallback = "/app",
 ): string {
   if (!value) return fallback;
   if (!value.startsWith("/") || value.startsWith("//")) return fallback;

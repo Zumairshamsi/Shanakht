@@ -2,15 +2,18 @@ import React, { createContext, useContext, useEffect, useState } from 'react';
 import { ReferenceImage, UserProfile } from '../types/forensics';
 import { computeSha256 } from '../services/mediaInspector';
 import { referencePortrait } from '../data/portraits';
+import { getBrowserSupabase } from '@/lib/supabase/client';
+import { isSupabaseConfigured } from '@/lib/supabase/config';
 
 interface AuthContextValue {
   user: UserProfile | null;
   referenceImages: ReferenceImage[];
   isAuthenticated: boolean;
-  login: (email: string, password: string) => Promise<void>;
-  register: (fullName: string, email: string, password: string) => Promise<void>;
-  loginDemo: () => void;
-  logout: () => void;
+  authReady: boolean;
+  login: (identifier: string, password: string) => Promise<void>;
+  register: (fullName: string, username: string, email: string, password: string) => Promise<void>;
+  loginWithGoogle: () => Promise<void>;
+  logout: () => Promise<void>;
   updateProfile: (updates: Partial<UserProfile>) => void;
   addReferenceImages: (files: FileList | File[]) => Promise<void>;
   loadSampleReferences: () => void;
@@ -20,17 +23,39 @@ interface AuthContextValue {
 const AUTH_STORAGE_KEY = 'shanakht_auth_user_v1';
 const REF_STORAGE_KEY = 'shanakht_reference_images_v1';
 
-const DEFAULT_DEMO_USER: UserProfile = {
-  id: 'usr_shanakht_demo',
-  fullName: 'Amina Tariq',
-  email: 'amina.tariq@shanakht.ai',
-  role: 'Trust & Safety Analyst',
-  organization: 'Shanakht Verification Lab',
-  bio: 'Investigating synthetic media, identity impersonation, and voice-cloning fraud.',
-  strictThreshold: true,
-  emailAlerts: true,
-  createdAt: '2025-01-15T10:00:00.000Z',
-};
+function isEmail(value: string): boolean {
+  return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(value);
+}
+
+function cleanUsername(value: string): string {
+  return value.trim().replace(/^@+/, '').toLowerCase();
+}
+
+function mapUser(
+  id: string,
+  email: string | null,
+  meta: Record<string, unknown>,
+  createdAt?: string,
+): UserProfile {
+  const username = typeof meta.username === 'string' ? cleanUsername(meta.username) : undefined;
+  const fullName =
+    (typeof meta.full_name === 'string' && meta.full_name.trim()) ||
+    (typeof meta.name === 'string' && meta.name.trim()) ||
+    username ||
+    (email ? email.split('@')[0].replace(/[._-]/g, ' ') : 'Shanakht User');
+  return {
+    id,
+    fullName,
+    email: email ?? '',
+    username: username || undefined,
+    role: 'Member',
+    organization: 'Personal Account',
+    bio: '',
+    strictThreshold: true,
+    emailAlerts: true,
+    createdAt: createdAt ?? new Date().toISOString(),
+  };
+}
 
 async function fileToThumbnailDataUrl(file: File): Promise<{ dataUrl: string; width?: number; height?: number }> {
   return new Promise((resolve, reject) => {
@@ -77,6 +102,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       return null;
     }
   });
+  const [authReady, setAuthReady] = useState(!isSupabaseConfigured());
 
   const [referenceImages, setReferenceImages] = useState<ReferenceImage[]>(() => {
     try {
@@ -100,6 +126,39 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   }, [user]);
 
   useEffect(() => {
+    if (!isSupabaseConfigured()) return;
+    const supabase = getBrowserSupabase();
+    if (!supabase) return;
+
+    let active = true;
+    void supabase.auth.getSession().then(({ data }) => {
+      if (!active) return;
+      const sUser = data.session?.user;
+      if (sUser) {
+        setUser(mapUser(sUser.id, sUser.email ?? null, (sUser.user_metadata ?? {}) as Record<string, unknown>, sUser.created_at));
+      } else {
+        setUser(null);
+      }
+      setAuthReady(true);
+    });
+
+    const { data: sub } = supabase.auth.onAuthStateChange((_event, session) => {
+      const sUser = session?.user;
+      if (sUser) {
+        setUser(mapUser(sUser.id, sUser.email ?? null, (sUser.user_metadata ?? {}) as Record<string, unknown>, sUser.created_at));
+      } else {
+        setUser(null);
+      }
+      setAuthReady(true);
+    });
+
+    return () => {
+      active = false;
+      sub.subscription.unsubscribe();
+    };
+  }, []);
+
+  useEffect(() => {
     try {
       localStorage.setItem(REF_STORAGE_KEY, JSON.stringify(referenceImages));
     } catch {
@@ -107,43 +166,62 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     }
   }, [referenceImages]);
 
-  const login = async (email: string, _password: string) => {
-    await new Promise((r) => setTimeout(r, 350));
-    const nameFromEmail = email.split('@')[0].replace(/[._-]/g, ' ');
-    const formattedName = nameFromEmail
-      .split(' ')
-      .filter(Boolean)
-      .map((part) => part.charAt(0).toUpperCase() + part.slice(1))
-      .join(' ');
+  const login = async (identifier: string, password: string) => {
+    const supabase = getBrowserSupabase();
+    if (!supabase) throw new Error('Supabase is not configured.');
+    const raw = identifier.trim();
+    if (!raw) throw new Error('Enter your email or username.');
 
-    setUser({
-      ...DEFAULT_DEMO_USER,
-      id: `usr_${Date.now()}`,
-      fullName: formattedName || 'Shanakht User',
-      email,
-      createdAt: new Date().toISOString(),
+    let email = raw;
+    if (!isEmail(raw)) {
+      const username = cleanUsername(raw);
+      const { data, error } = await supabase.rpc('get_email_for_username', { p_username: username });
+      if (error || !data) throw new Error('No account found for that username.');
+      email = String(data);
+    }
+
+    const { error } = await supabase.auth.signInWithPassword({ email, password });
+    if (error) throw error;
+  };
+
+  const register = async (fullName: string, username: string, email: string, password: string) => {
+    const supabase = getBrowserSupabase();
+    if (!supabase) throw new Error('Supabase is not configured.');
+    const uname = cleanUsername(username);
+    if (!uname) throw new Error('Choose a username.');
+    if (!/^[a-z0-9_]{3,24}$/.test(uname)) {
+      throw new Error('Username must be 3-24 characters (letters, numbers, underscore).');
+    }
+    const emailRedirectTo = `${window.location.origin}/auth/callback?next=${encodeURIComponent('/app')}`;
+    const { data, error } = await supabase.auth.signUp({
+      email: email.trim(),
+      password,
+      options: {
+        emailRedirectTo,
+        data: { full_name: fullName.trim(), username: uname },
+      },
     });
+    if (error) throw error;
+    // If email confirmations are enabled there is no session yet; surface a clear message.
+    if (data.user && !data.session) {
+      throw new Error('Check your email to confirm your account, then sign in.');
+    }
   };
 
-  const register = async (fullName: string, email: string, _password: string) => {
-    await new Promise((r) => setTimeout(r, 350));
-    setUser({
-      ...DEFAULT_DEMO_USER,
-      id: `usr_${Date.now()}`,
-      fullName: fullName.trim() || 'Shanakht User',
-      email,
-      role: 'Member',
-      organization: 'Personal Account',
-      bio: '',
-      createdAt: new Date().toISOString(),
+  const loginWithGoogle = async () => {
+    const supabase = getBrowserSupabase();
+    if (!supabase) throw new Error('Supabase is not configured.');
+    const redirectTo = `${window.location.origin}/auth/callback?next=${encodeURIComponent('/app')}`;
+    const { error } = await supabase.auth.signInWithOAuth({
+      provider: 'google',
+      options: { redirectTo },
     });
+    if (error) throw error;
   };
 
-  const loginDemo = () => {
-    setUser(DEFAULT_DEMO_USER);
-  };
-
-  const logout = () => {
+  const logout = async () => {
+    const supabase = getBrowserSupabase();
+    if (supabase) await supabase.auth.signOut();
     setUser(null);
   };
 
@@ -210,9 +288,10 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         user,
         referenceImages,
         isAuthenticated: Boolean(user),
+        authReady,
         login,
         register,
-        loginDemo,
+        loginWithGoogle,
         logout,
         updateProfile,
         addReferenceImages,

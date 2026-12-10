@@ -90,6 +90,7 @@ export interface UserProfile {
   id: string;
   fullName: string;
   email: string;
+  username?: string;
   role: string;
   organization: string;
   bio: string;

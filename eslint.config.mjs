@@ -13,7 +13,18 @@ const eslintConfig = defineConfig([
     "build/**",
     "next-env.d.ts",
     "unslop-main/**",
+    "Shanakht Webfront/**",
   ]),
+  {
+    // Imported Figma/Vite frontend, mounted as a client-only SPA.
+    files: ["src/shanakht/**/*.{ts,tsx}"],
+    rules: {
+      "react-hooks/set-state-in-effect": "off",
+      "@next/next/no-img-element": "off",
+      "react/no-unescaped-entities": "off",
+      "@typescript-eslint/no-unused-vars": "off",
+    },
+  },
 ]);
 
 export default eslintConfig;

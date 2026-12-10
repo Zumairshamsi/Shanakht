@@ -40,6 +40,7 @@ export function ProfilePage() {
   const [form, setForm] = useState({
     fullName: '',
     email: '',
+    username: '',
     role: '',
     organization: '',
     bio: '',
@@ -53,6 +54,7 @@ export function ProfilePage() {
     setForm({
       fullName: user.fullName,
       email: user.email,
+      username: user.username ?? '',
       role: user.role,
       organization: user.organization,
       bio: user.bio,
@@ -91,8 +93,8 @@ export function ProfilePage() {
         </div>
         <button
           type="button"
-          onClick={() => {
-            logout();
+          onClick={async () => {
+            await logout();
             navigate('/login');
           }}
           className="btn btn-sm btn-ghost"
@@ -109,7 +111,10 @@ export function ProfilePage() {
               <input id="p-name" className="input" value={form.fullName} onChange={(e) => set('fullName', e.target.value)} autoComplete="name" />
             </Field>
             <Field id="p-email" label="Email">
-              <input id="p-email" type="email" className="input" value={form.email} onChange={(e) => set('email', e.target.value)} autoComplete="email" />
+              <input id="p-email" type="email" className="input" value={form.email} readOnly disabled />
+            </Field>
+            <Field id="p-username" label="Username">
+              <input id="p-username" className="input" value={form.username} readOnly disabled />
             </Field>
             <Field id="p-role" label="Role">
               <input id="p-role" className="input" value={form.role} onChange={(e) => set('role', e.target.value)} />
